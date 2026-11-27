@@ -1457,6 +1457,14 @@ body.ldrag,body.ldrag *{cursor:grabbing!important;-webkit-user-select:none;user-
 .drep .r-alert{border:1.5px solid #1F2533;background:#F6F7F9;border-radius:6px;padding:10px 14px;margin-bottom:16px}
 .drep .r-alert h4{margin:0 0 6px;font-size:15px;color:#1B2030}
 .drep .r-ft{margin-top:12px;font-size:12.5px;color:#7A8192;text-align:right}
+.drep .r-diff{display:inline-block;min-width:34px;min-height:15px;font-size:11px;font-weight:700;line-height:1.2;margin-top:2px;border-radius:4px;padding:0 3px;cursor:text;outline:none}
+.drep .r-diff:hover,.drep .r-diff:focus{background:#FFF8DC;box-shadow:0 0 0 1px #D97706}
+.drep .r-diff:empty::before{content:"+0";color:#CBD5E1;font-weight:500}
+.drep.shot-mode .r-diff:empty{display:none}
+.ddiff-box{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--sunken);border-radius:10px;padding:9px 12px;margin-top:10px;font-size:.86rem}
+.ddiff-box b{color:var(--ink-2);white-space:nowrap}
+.ddiff-box label{display:inline-flex;align-items:center;gap:4px;font-weight:600;color:var(--ink-2)}
+.ddiff-box input{width:54px;min-height:34px;padding:2px 6px;border:1.5px solid var(--line-2);border-radius:7px;background:var(--surface);text-align:center;font-weight:700;font-size:.9rem}
 </style>
 
 <div class="gate" id="gate">
@@ -3190,10 +3198,11 @@ const NOTE_CAT = [["🙋","팀장님 확인 필요"],["⚠️","문제 발생"],
 const KIND = {conf:["✅","확정자","자부담 결제완료"], prog:["🟦","진행자","참여 희망 ~ 결제 전"], worry:["🤔","고민자","고민 중"], abs:["📵","부재자","연락 안 됨"], no:["🙅","미참여자","안 하기로 함"], rest:["📋","미연락·상담예정·대기","아직 연락 전 등"]};
 const KORDER = ["conf","prog","worry","abs","no","rest"];
 const IN_APP = /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\//i.test(navigator.userAgent);
-const DS = { date: ymd(today, "-"), tab: "write", me: "", ent: {}, dirty: new Set(), cat: {}, loading: false, savedAt: "", tabs: {}, open: new Set() };
+const DS = { date: ymd(today, "-"), tab: "write", me: "", ent: {}, prevEnt: {}, dirty: new Set(), cat: {}, loading: false, savedAt: "", tabs: {}, open: new Set(), repDiff: {} };
 try{ DS.me = localStorage.getItem("hub-daily-me") || ""; }catch(e){}
+try{ DS.repDiff = JSON.parse(localStorage.getItem("hub-daily-diff") || "{}"); }catch(e){}
 const dKey = (st, id) => st + "|" + id;
-const blankEnt = () => ({worry:[], no:[], abs:[], notes:[], wt:{}});
+const blankEnt = () => ({worry:[], no:[], abs:[], notes:[], wt:{}, diff:{}});
 const entOf = (st, id) => DS.ent[dKey(st, id)] || (DS.ent[dKey(st, id)] = blankEnt());
 const hasEnt = e => !!e && e.notes.length > 0;   // 변동사항 있음
 const shortC = c => `${String(c["훈련장소"] || "").replace(/대학교$/, "대").replace("전문대", "전문대")} ${progOf(c).key}`.trim();
@@ -3291,16 +3300,16 @@ async function dailyLoad(quiet){
   DS.loading = true; renderDaily();
   try{
     const curD = toDate(DS.date) || today;
-    const prevD = new Date(curD.getFullYear(), curD.getMonth(), curD.getDate() - 1);
-    const prevDate = ymd(prevD, "-");
-    const [j, jp] = await Promise.all([
+    const prevDates = [1, 2, 3].map(off => ymd(new Date(curD.getFullYear(), curD.getMonth(), curD.getDate() - off), "-"));
+    const [j, ...jps] = await Promise.all([
       dailyApi({action:"list", date:DS.date}),
-      dailyApi({action:"list", date:prevDate}).catch(() => ({entries:[]}))
+      ...prevDates.map(dt => dailyApi({action:"list", date:dt}).catch(() => ({entries:[]})))
     ]);
+    const jp = jps.find(r => (r.entries || []).length > 0) || {entries:[]};
     if(!quiet || !Object.keys(DS.tabs).length) loadRoster();
     const keep = {}; DS.dirty.forEach(k => keep[k] = DS.ent[k]);
-    DS.ent = {}; (j.entries || []).forEach(x => { const d = x.data || {}; DS.ent[dKey(x.staff, x.course)] = {worry:d.worry || [], no:d.no || [], abs:d.abs || [], notes:d.notes || [], wt:d.wt || {}, auto:d.auto || null, saved:true}; });
-    DS.prevEnt = {}; (jp.entries || []).forEach(x => { const d = x.data || {}; DS.prevEnt[dKey(x.staff, x.course)] = {worry:d.worry || [], no:d.no || [], abs:d.abs || [], notes:d.notes || [], wt:d.wt || {}, auto:d.auto || null}; });
+    DS.ent = {}; (j.entries || []).forEach(x => { const d = x.data || {}; DS.ent[dKey(x.staff, x.course)] = {worry:d.worry || [], no:d.no || [], abs:d.abs || [], notes:d.notes || [], wt:d.wt || {}, diff:d.diff || {}, auto:d.auto || null, saved:true}; });
+    DS.prevEnt = {}; (jp.entries || []).forEach(x => { const d = x.data || {}; DS.prevEnt[dKey(x.staff, x.course)] = {worry:d.worry || [], no:d.no || [], abs:d.abs || [], notes:d.notes || [], wt:d.wt || {}, diff:d.diff || {}, auto:d.auto || null}; });
     Object.assign(DS.ent, keep);
     if(!quiet) toast("오늘 보고를 불러왔어요");
   }catch(e){ toast("보고를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요."); }
@@ -3365,6 +3374,10 @@ function dCard(c, me){
     <div class="dgoal"><span>확정 <b>${a.conf.length}</b>${cap ? ` / ${cap}명` : "명"}</span><div class="bar"><i style="width:${pct}%"></i></div><span class="sub">상담 신청 ${KORDER.reduce((n, k) => n + (a[k] || []).length, 0)}명</span></div>
     <div class="dtiles">${tiles}</div>
     <p class="dsrc">📋 인원은 명단 시트 '구분' 칸에서 자동으로 나와요. 바꾸려면 시트에서 고쳐 주세요.</p>
+    <div class="ddiff-box"><b>📊 전날 대비 증감 직접 입력(선택)</b>
+      ${[["conf","확정"],["prog","진행"],["worry","고민"],["abs","부재"]].map(([k, lb]) => `<label>${lb} <input type="text" inputmode="text" data-ddiff="${esc(id)}|${k}" value="${esc((e.diff && e.diff[k] != null && e.diff[k] !== "") ? (Number(e.diff[k]) > 0 ? "+" + Number(e.diff[k]) : String(e.diff[k])) : "")}" placeholder="자동"></label>`).join("")}
+      <small style="color:var(--ink-3);font-size:.78rem">비워두면 자동 계산 · 입력 시 +2, -1처럼 적으면 합동보고서에 우선 반영</small>
+    </div>
     <div class="dnote"><div class="lb">📝 변동·특이사항 <em>없으면 비워 두고 저장만 누르면 돼요</em></div>
       ${e.notes.length ? `<ul class="dnotes">${e.notes.map((x, i) => `<li><b>${esc((NOTE_CAT.find(k => k[1] === x.c) || ["📝"])[0])} ${esc(x.c)}</b><span>${x.n ? `<b>${esc(x.n)}</b> · ` : ""}${esc(x.t)}</span><button type="button" class="x" data-dx="notes|${esc(id)}|${i}" aria-label="빼기">×</button></li>`).join("")}</ul>` : ""}
       <div class="dnote-cats">${NOTE_CAT.map(([ic, t]) => `<button type="button" data-dcat="${esc(id)}|${t}" aria-pressed="${cat === t}">${ic} ${t}</button>`).join("")}</div>
@@ -3384,6 +3397,40 @@ function dBind(){
   document.querySelectorAll("[data-dnadd]").forEach(b => b.onclick = () => addNote(b.dataset.dnadd));
   document.querySelectorAll("[data-dnt]").forEach(inp => inp.onkeydown = ev => { if(ev.key === "Enter" && !ev.isComposing){ ev.preventDefault(); addNote(inp.dataset.dnt); } });
   document.querySelectorAll("[data-dmore]").forEach(b => b.onclick = () => { const k = b.dataset.dmore; DS.open.has(k) ? DS.open.delete(k) : DS.open.add(k); renderDaily(); });
+  document.querySelectorAll("[data-ddiff]").forEach(inp => inp.addEventListener("input", () => {
+    const [id, k] = inp.dataset.ddiff.split("|");
+    const e = entOf(DS.me, id); e.diff = e.diff || {};
+    const v = inp.value.trim();
+    if(v === "" || v === "+" || v === "-"){ if(v === "") delete e.diff[k]; }
+    else if(!isNaN(Number(v))){ e.diff[k] = Number(v); }
+    dMark(id);
+  }));
+  document.querySelectorAll("[data-rdiff]").forEach(el => {
+    el.addEventListener("blur", () => {
+      const k = el.dataset.rdiff;
+      const raw = el.innerText.replace(/[()\s]/g, "");
+      DS.repDiff = DS.repDiff || {};
+      const dateMap = DS.repDiff[DS.date] || (DS.repDiff[DS.date] = {});
+      if(!raw || raw === "0" || raw === "+0" || raw === "-0"){
+        delete dateMap[k];
+        el.innerHTML = "";
+      } else {
+        const num = Number(raw);
+        if(!isNaN(num)){
+          dateMap[k] = num;
+          el.style.color = num > 0 ? "#dc2626" : "#2563eb";
+          el.textContent = "(" + (num > 0 ? "+" + num : num) + ")";
+        } else {
+          dateMap[k] = raw;
+          el.style.color = raw.startsWith("-") ? "#2563eb" : "#dc2626";
+          el.textContent = "(" + raw + ")";
+        }
+      }
+      try{ localStorage.setItem("hub-daily-diff", JSON.stringify(DS.repDiff)); }catch(err){}
+      renderDaily();
+    });
+    el.addEventListener("keydown", ev => { if(ev.key === "Enter"){ ev.preventDefault(); el.blur(); } });
+  });
   $("#dSave") && ($("#dSave").onclick = dailySave);
   $("#dImg") && ($("#dImg").onclick = async () => { try{ const b = await dShot(); await saveFile(`모집일일보고_${DS.date}.png`, b); }catch(e){ toast("이미지를 만들지 못했어요. 다시 눌러 주세요."); } });
   $("#dCopy") && ($("#dCopy").onclick = async () => { try{
@@ -3397,19 +3444,25 @@ function dBind(){
 /* 합동 보고서 (이미지) — 연락처는 넣지 않음 */
 function dReport(){
   const d = toDate(DS.date) || today; const wd = "일월화수목금토"[d.getDay()];
-  const K = ["conf","prog","worry","abs"], tot = {conf:0, prog:0, worry:0, abs:0}, prevTot = {conf:0, prog:0, worry:0, abs:0}, alerts = [];
-  let hasPrevAny = false;
-  const diffBadge = (cur, prev, valid) => {
-    if(!valid) return "";
-    const df = cur - prev;
-    if(!df) return "";
-    const color = df > 0 ? "#dc2626" : "#2563eb";
-    return '<div style="font-size:11px;font-weight:700;color:' + color + ';line-height:1.2;margin-top:2px">(' + (df > 0 ? '+' + df : df) + ')</div>';
+  const K = ["conf","prog","worry","abs"], tot = {conf:0, prog:0, worry:0, abs:0}, diffTot = {cp:0, conf:0, prog:0, worry:0, abs:0}, alerts = [];
+  const manualMap = (DS.repDiff && DS.repDiff[DS.date]) || {};
+  const diffBadge = (key, df) => {
+    const ov = key in manualMap ? manualMap[key] : null;
+    const val = ov !== null ? ov : df;
+    if(val === null || val === undefined || val === "" || val === 0){
+      return '<div class="r-diff" contenteditable="true" data-rdiff="' + esc(key) + '" title="클릭해서 증감 직접 입력 (예: +2 또는 -1)"></div>';
+    }
+    const num = Number(val);
+    const isNeg = !isNaN(num) ? num < 0 : String(val).startsWith("-");
+    const color = isNeg ? "#2563eb" : "#dc2626";
+    const label = !isNaN(num) ? (num > 0 ? "+" + num : String(num)) : String(val);
+    return '<div class="r-diff" contenteditable="true" data-rdiff="' + esc(key) + '" style="color:' + color + '" title="클릭해서 증감 수정">' + esc("(" + label + ")") + '</div>';
   };
   const wrote = STAFF.filter(s => dailyCourses(s).some(c => hasEnt(DS.ent[dKey(s, c["관리번호"])])));
   const SC = STAFF.map(s => ({s, cs:dailyCourses(s)})).filter(x => x.cs.length);
   const whoOf = id => SC.filter(x => x.cs.some(y => y["관리번호"] === id)).map(x => x.s);
   const done = {};
+  const colKeys = ["cp", "conf", "prog", "worry", "abs"];
   const calc = c => {
     const id = c["관리번호"], who = whoOf(id), dd = dday(c["훈련시작일"]), es = who.map(s => DS.ent[dKey(s, id)] || blankEnt());
     const e0 = es.find(e => e.auto) || es[0], L = autoNames(c, who[0]), a0 = (DS.date === ymd(today, "-") || !e0.auto) ? L : e0.auto;
@@ -3418,28 +3471,49 @@ function dReport(){
     const a = {conf:a0.conf || [], prog:a0.prog || [], worry:U("worry"), abs:U("abs")};
     K.forEach(k => tot[k] += a[k].length);
 
+    // 전날 저장된 데이터 + 담당자가 직접 입력한 증감(e.diff) 확인
     const pes = who.map(s => (DS.prevEnt || {})[dKey(s, id)]).filter(Boolean);
     const hasPrev = pes.length > 0;
     let pa = {conf:[], prog:[], worry:[], abs:[]};
     if(hasPrev){
-      hasPrevAny = true;
       const pe0 = pes.find(e => e.auto) || pes[0], pa0 = pe0.auto || {conf:[], prog:[], worry:[], abs:[]};
       const pman = k => pes.flatMap(e => k === "worry" ? (e.worry || []).map(x => x.n) : (e[k] || []));
       const pU = k => [...new Set([...(pa0[k] || []), ...pman(k)])];
       pa = {conf:pa0.conf || [], prog:pa0.prog || [], worry:pU("worry"), abs:pU("abs")};
-      K.forEach(k => prevTot[k] += pa[k].length);
-    } else {
-      K.forEach(k => prevTot[k] += a[k].length);
     }
 
     const curVals = [a.conf.length + a.prog.length, a.conf.length, a.prog.length, a.worry.length, a.abs.length];
     const prevVals = [pa.conf.length + pa.prog.length, pa.conf.length, pa.prog.length, pa.worry.length, pa.abs.length];
 
+    // 과정별 증감 계산: 1) 합동보고서 직접수정 -> 2) 내보고쓰기 직접입력 -> 3) 전날 대비 자동계산
+    const cardDiff = {};
+    K.forEach(k => {
+      const vals = es.map(e => e.diff && e.diff[k]).filter(v => v !== undefined && v !== "" && !isNaN(Number(v)));
+      if(vals.length) cardDiff[k] = vals.reduce((s, v) => s + Number(v), 0);
+    });
+
+    const rowDiffs = colKeys.map((ck, idx) => {
+      const mKey = id + "|" + ck;
+      if(mKey in manualMap && !isNaN(Number(manualMap[mKey]))) return Number(manualMap[mKey]);
+      if(ck === "cp"){
+        const dConf = ("conf" in cardDiff) ? cardDiff.conf : (hasPrev ? curVals[1] - prevVals[1] : null);
+        const dProg = ("prog" in cardDiff) ? cardDiff.prog : (hasPrev ? curVals[2] - prevVals[2] : null);
+        if(dConf !== null || dProg !== null) return (dConf || 0) + (dProg || 0);
+        return null;
+      }
+      if(ck in cardDiff) return cardDiff[ck];
+      return hasPrev ? (curVals[idx] - prevVals[idx]) : null;
+    });
+
+    colKeys.forEach((ck, idx) => {
+      if(rowDiffs[idx] !== null && !isNaN(Number(rowDiffs[idx]))) diffTot[ck] += Number(rowDiffs[idx]);
+    });
+
     const notes = who.flatMap(s => (DS.ent[dKey(s, id)] || blankEnt()).notes.map(x => ({...x, s})));
     notes.filter(x => /팀장님 확인|문제 발생/.test(x.c)).forEach(x => alerts.push('<li><b>' + esc(x.s) + ' · ' + esc(shortC(c)) + '</b> — ' + (x.n ? esc(x.n) + ' · ' : '') + esc(x.t) + '</li>'));
     const nt = notes.length ? notes.map(x => '<div>· ' + esc(x.c) + (x.n ? ' (' + esc(x.n) + ')' : '') + ' — ' + esc(x.t) + (who.length > 1 ? ' <span class="r-none">[' + esc(x.s) + ']</span>' : '') + '</div>').join("") : '<span class="r-none">변동사항 없음</span>';
     return (rs, shared) => '<td class="r-co-c' + (shared ? ' r-share' : '') + '"' + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '><b>' + esc(shortC(c)) + '</b><i>' + (dd == null ? '개강일 미정' : '개강 D-' + dd) + (shared ? ' · 함께 맡음' : '') + '</i></td>'
-      + ['<td class="r-n r-cp"', '<td class="r-n"', '<td class="r-n"', '<td class="r-n"', '<td class="r-n"'].map((t, k) => t + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '>' + curVals[k] + diffBadge(curVals[k], prevVals[k], hasPrev) + '</td>').join("")
+      + ['<td class="r-n r-cp"', '<td class="r-n"', '<td class="r-n"', '<td class="r-n"', '<td class="r-n"'].map((t, k) => t + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '>' + curVals[k] + diffBadge(id + "|" + colKeys[k], rowDiffs[k]) + '</td>').join("")
       + '<td class="r-note"' + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '>' + nt + '</td>';
   };
   const order = SC.map((x, i) => { const prev = SC[i - 1], next = SC[i + 1], has = (o, c) => o && o.cs.some(y => y["관리번호"] === c["관리번호"]);
@@ -3457,19 +3531,20 @@ function dReport(){
   }));
   return '<div class="r-rh"><div><h2>모집 일일보고</h2><p>' + d.getFullYear() + '년 ' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 (' + wd + ')</p></div><div class="r-who">변동사항 있음 <b>' + wrote.length + '</b>명' + (wrote.length ? ' · ' + wrote.join(", ") : '') + '</div></div>'
     + '<table class="r-sum"><tr><th class="r-cp">확정+진행</th><th>확정자</th><th>진행자</th><th>고민자</th><th>부재자</th></tr><tr>'
-    + '<td class="r-cp">' + (tot.conf + tot.prog) + '<small>명</small>' + diffBadge(tot.conf + tot.prog, prevTot.conf + prevTot.prog, hasPrevAny) + '</td>'
-    + '<td>' + tot.conf + '<small>명</small>' + diffBadge(tot.conf, prevTot.conf, hasPrevAny) + '</td>'
-    + '<td>' + tot.prog + '<small>명</small>' + diffBadge(tot.prog, prevTot.prog, hasPrevAny) + '</td>'
-    + '<td>' + tot.worry + '<small>명</small>' + diffBadge(tot.worry, prevTot.worry, hasPrevAny) + '</td>'
-    + '<td>' + tot.abs + '<small>명</small>' + diffBadge(tot.abs, prevTot.abs, hasPrevAny) + '</td>'
+    + '<td class="r-cp">' + (tot.conf + tot.prog) + '<small>명</small>' + diffBadge("sum|cp", diffTot.cp) + '</td>'
+    + '<td>' + tot.conf + '<small>명</small>' + diffBadge("sum|conf", diffTot.conf) + '</td>'
+    + '<td>' + tot.prog + '<small>명</small>' + diffBadge("sum|prog", diffTot.prog) + '</td>'
+    + '<td>' + tot.worry + '<small>명</small>' + diffBadge("sum|worry", diffTot.worry) + '</td>'
+    + '<td>' + tot.abs + '<small>명</small>' + diffBadge("sum|abs", diffTot.abs) + '</td>'
     + '</tr></table>'
     + (alerts.length ? '<div class="r-alert"><h4>먼저 확인해 주세요</h4><ul>' + alerts.join("") + '</ul></div>' : '')
     + '<table class="r-tbl"><thead><tr><th>담당</th><th>과정</th><th class="r-cp">확정+진행</th><th>확정</th><th>진행</th><th>고민</th><th>부재</th><th>변동사항</th></tr></thead><tbody>' + rows + '</tbody></table>'
-    + '<div class="r-ft">확정 = 자부담 결제완료 · 진행 = 참여 희망~결제 전 · 증감은 전날 보고 기준(<span style="color:#dc2626;font-weight:700">+증가</span> / <span style="color:#2563eb;font-weight:700">-감소</span>)</div>';
+    + '<div class="r-ft">확정 = 자부담 결제완료 · 진행 = 참여 희망~결제 전 · 증감(<span style="color:#dc2626;font-weight:700">+증가</span> / <span style="color:#2563eb;font-weight:700">-감소</span>) 칸을 누르면 직접 고칠 수 있어요</div>';
 }
+
 async function dShot(){
   await loadScript("vendor/modern-screenshot.js");
-  const el = $("#drepCard"); if(!el) throw new Error("no card");
+  const el = $("#drepCard"); if(!el) throw new Error("no card"); el.classList.add("shot-mode");
   try{ await document.fonts.load('700 16px "Pretendard Variable"'); await document.fonts.ready; }catch(e){}
   const opt = {scale:2, backgroundColor:"#FFFFFF", type:"image/png", style:{margin:"0", borderRadius:"0"}};
   await modernScreenshot.domToBlob(el, opt).catch(() => null);   // 첫 번째는 글꼴 준비용 (사파리 대비)
@@ -3486,7 +3561,7 @@ let LOADING = false, busyGate = false;
 async function loadData(manual){
   $("#reloadBtn").classList.add("spin"); LOADING = true;
   const showBusy = manual !== "auto" && $("#gate").hidden; if(showBusy) busy("시트를 불러오는 중이에요", "최신 내용으로 바꾸고 있어요.", manual === true ? 0 : 300);
-  try{ return await loadData0(manual); } finally { LOADING = false; if(showBusy) busyEnd(); if(busyGate){ busyGate = false; busyEnd(); } }
+  try{ return await loadData0(manual); } finally { el.classList.remove("shot-mode");  LOADING = false; if(showBusy) busyEnd(); if(busyGate){ busyGate = false; busyEnd(); } }
 }
 async function loadData0(manual){
   try{
