@@ -3209,9 +3209,18 @@ const shortC = c => `${String(c["훈련장소"] || "").replace(/대학교$/, "�
 
 // 일일보고에 나오는 과정: 표시 중 · 개강 전 · 보류/개강 완료/취소 아님
 function dailyCourses(me){
-  return DATA.courses.filter(c => visible(c) && isMineC(c, me)
-    && !["개강 완료","보류","과정 취소"].includes(c["현재단계"])
-    && !(dday(c["훈련시작일"]) < 0)).sort((a, b) => startMs(a) - startMs(b));
+  return DATA.courses.filter(c => {
+    if(!visible(c) || !isMineC(c, me)) return false;
+    if(["개강 완료","보류","과정 취소"].includes(c["현재단계"])) return false;
+    if(dday(c["훈련시작일"]) < 0) return false;
+    const sf = staffOf(c);
+    if(sf.includes("류현태") && sf.includes("김재윤")){
+      const sc = shortC(c);
+      if(me === "류현태" && /본원/.test(sc)) return false;
+      if(me === "김재윤" && /인덕대/.test(sc)) return false;
+    }
+    return true;
+  }).sort((a, b) => startMs(a) - startMs(b));
 }
 // 담당자가 여럿인 과정은 학교로 나눔 (그 담당자가 혼자 맡은 다른 과정의 학교 = 그 담당자 학생)
 const sp = v => String(v || "").replace(/\s/g, "").slice(0, 2);
@@ -3520,7 +3529,9 @@ function dReport(){
     const notes = who.flatMap(s => (DS.ent[dKey(s, id)] || blankEnt()).notes.map(x => ({...x, s})));
     notes.filter(x => /팀장님 확인|문제 발생/.test(x.c)).forEach(x => alerts.push('<li><b>' + esc(x.s) + ' · ' + esc(shortC(c)) + '</b> — ' + (x.n ? esc(x.n) + ' · ' : '') + esc(x.t) + '</li>'));
     const nt = notes.length ? notes.map(x => '<div>· ' + esc(x.c) + (x.n ? ' (' + esc(x.n) + ')' : '') + ' — ' + esc(x.t) + (who.length > 1 ? ' <span class="r-none">[' + esc(x.s) + ']</span>' : '') + '</div>').join("") : '<span class="r-none">변동사항 없음</span>';
-    return (rs, shared) => '<td class="r-co-c' + (shared ? ' r-share' : '') + '"' + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '><b>' + esc(shortC(c)) + '</b><i>' + (dd == null ? '개강일 미정' : '개강 D-' + dd) + (shared ? ' · 함께 맡음' : '') + '</i></td>'
+    const stDate = sdate(c["훈련시작일"]);
+    const subInfo = dd == null ? '개강일 미정' : (stDate ? stDate + ' 개강 (D-' + dd + ')' : '개강 D-' + dd);
+    return (rs, shared) => '<td class="r-co-c' + (shared ? ' r-share' : '') + '"' + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '><b>' + esc(shortC(c)) + '</b><i>' + subInfo + (shared ? ' · 함께 맡음' : '') + '</i></td>'
       + ['<td class="r-n r-cp"', '<td class="r-n"', '<td class="r-n"', '<td class="r-n"', '<td class="r-n"'].map((t, k) => t + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '>' + curVals[k] + diffBadge(id + "|" + colKeys[k], rowDiffs[k]) + '</td>').join("")
       + '<td class="r-note"' + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '>' + nt + '</td>';
   };
@@ -3547,7 +3558,7 @@ function dReport(){
     + '</tr></table>'
     + (alerts.length ? '<div class="r-alert"><h4>먼저 확인해 주세요</h4><ul>' + alerts.join("") + '</ul></div>' : '')
     + '<table class="r-tbl"><thead><tr><th>담당</th><th>과정</th><th class="r-cp">확정+진행</th><th>확정</th><th>진행</th><th>고민</th><th>부재</th><th>변동사항</th></tr></thead><tbody>' + rows + '</tbody></table>'
-    + '<div class="r-ft">확정 = 자부담 결제완료 · 진행 = 참여 희망~결제 전 · 증감(<span style="color:#dc2626;font-weight:700">+증가</span> / <span style="color:#2563eb;font-weight:700">-감소</span>) 칸을 누르면 직접 고칠 수 있어요</div>';
+    + '<div class="r-ft">확정 = 자부담 결제완료 · 진행 = 참여 희망~결제 전 · 증감은 전날 보고 기준(<span style="color:#dc2626;font-weight:700">+증가</span> / <span style="color:#2563eb;font-weight:700">-감소</span>)</div>';
 }
 
 async function dShot(){
