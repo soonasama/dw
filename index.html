@@ -3300,18 +3300,28 @@ async function dailyLoad(quiet){
   DS.loading = true; renderDaily();
   try{
     const curD = toDate(DS.date) || today;
-    const prevDates = [1, 2, 3].map(off => ymd(new Date(curD.getFullYear(), curD.getMonth(), curD.getDate() - off), "-"));
-    const [j, ...jps] = await Promise.all([
-      dailyApi({action:"list", date:DS.date}),
-      ...prevDates.map(dt => dailyApi({action:"list", date:dt}).catch(() => ({entries:[]})))
-    ]);
-    const jp = jps.find(r => (r.entries || []).length > 0) || {entries:[]};
+    const prevDate = ymd(new Date(curD.getFullYear(), curD.getMonth(), curD.getDate() - 1), "-");
+    const j = await dailyApi({action:"list", date:DS.date});
     if(!quiet || !Object.keys(DS.tabs).length) loadRoster();
     const keep = {}; DS.dirty.forEach(k => keep[k] = DS.ent[k]);
     DS.ent = {}; (j.entries || []).forEach(x => { const d = x.data || {}; DS.ent[dKey(x.staff, x.course)] = {worry:d.worry || [], no:d.no || [], abs:d.abs || [], notes:d.notes || [], wt:d.wt || {}, diff:d.diff || {}, auto:d.auto || null, saved:true}; });
-    DS.prevEnt = {}; (jp.entries || []).forEach(x => { const d = x.data || {}; DS.prevEnt[dKey(x.staff, x.course)] = {worry:d.worry || [], no:d.no || [], abs:d.abs || [], notes:d.notes || [], wt:d.wt || {}, diff:d.diff || {}, auto:d.auto || null}; });
     Object.assign(DS.ent, keep);
+    DS.loading = false; renderDaily();
     if(!quiet) toast("오늘 보고를 불러왔어요");
+    // 전날(또는 최근 3일 이내) 기록은 백그라운드에서 조회
+    (async () => {
+      for(let off = 1; off <= 3; off++){
+        const dt = ymd(new Date(curD.getFullYear(), curD.getMonth(), curD.getDate() - off), "-");
+        const jp = await dailyApi({action:"list", date:dt}).catch(() => ({entries:[]}));
+        if((jp.entries || []).length > 0){
+          DS.prevEnt = {};
+          jp.entries.forEach(x => { const d = x.data || {}; DS.prevEnt[dKey(x.staff, x.course)] = {worry:d.worry || [], no:d.no || [], abs:d.abs || [], notes:d.notes || [], wt:d.wt || {}, diff:d.diff || {}, auto:d.auto || null}; });
+          if(DS.tab === "rep") renderDaily();
+          break;
+        }
+      }
+    })();
+    return;
   }catch(e){ toast("보고를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요."); }
   DS.loading = false; renderDaily();
 }
@@ -3471,7 +3481,6 @@ function dReport(){
     const a = {conf:a0.conf || [], prog:a0.prog || [], worry:U("worry"), abs:U("abs")};
     K.forEach(k => tot[k] += a[k].length);
 
-    // 전날 저장된 데이터 + 담당자가 직접 입력한 증감(e.diff) 확인
     const pes = who.map(s => (DS.prevEnt || {})[dKey(s, id)]).filter(Boolean);
     const hasPrev = pes.length > 0;
     let pa = {conf:[], prog:[], worry:[], abs:[]};
@@ -3485,7 +3494,6 @@ function dReport(){
     const curVals = [a.conf.length + a.prog.length, a.conf.length, a.prog.length, a.worry.length, a.abs.length];
     const prevVals = [pa.conf.length + pa.prog.length, pa.conf.length, pa.prog.length, pa.worry.length, pa.abs.length];
 
-    // 과정별 증감 계산: 1) 합동보고서 직접수정 -> 2) 내보고쓰기 직접입력 -> 3) 전날 대비 자동계산
     const cardDiff = {};
     K.forEach(k => {
       const vals = es.map(e => e.diff && e.diff[k]).filter(v => v !== undefined && v !== "" && !isNaN(Number(v)));
@@ -3544,11 +3552,16 @@ function dReport(){
 
 async function dShot(){
   await loadScript("vendor/modern-screenshot.js");
-  const el = $("#drepCard"); if(!el) throw new Error("no card"); el.classList.add("shot-mode");
-  try{ await document.fonts.load('700 16px "Pretendard Variable"'); await document.fonts.ready; }catch(e){}
-  const opt = {scale:2, backgroundColor:"#FFFFFF", type:"image/png", style:{margin:"0", borderRadius:"0"}};
-  await modernScreenshot.domToBlob(el, opt).catch(() => null);   // 첫 번째는 글꼴 준비용 (사파리 대비)
-  return modernScreenshot.domToBlob(el, opt);
+  const cardEl = $("#drepCard"); if(!cardEl) throw new Error("no card");
+  cardEl.classList.add("shot-mode");
+  try{
+    try{ await document.fonts.load('700 16px "Pretendard Variable"'); await document.fonts.ready; }catch(e){}
+    const opt = {scale:2, backgroundColor:"#FFFFFF", type:"image/png", style:{margin:"0", borderRadius:"0"}};
+    await modernScreenshot.domToBlob(cardEl, opt).catch(() => null);
+    return await modernScreenshot.domToBlob(cardEl, opt);
+  } finally {
+    cardEl.classList.remove("shot-mode");
+  }
 }
 if(typeof TOURS !== "undefined") TOURS.daily = [
     {sel:[".dstaff"], t:"내 이름 누르기", d:"내 이름을 누르면 내가 맡은 과정만 나와요. 다음부터는 이 컴퓨터가 기억해요."},
@@ -3561,7 +3574,7 @@ let LOADING = false, busyGate = false;
 async function loadData(manual){
   $("#reloadBtn").classList.add("spin"); LOADING = true;
   const showBusy = manual !== "auto" && $("#gate").hidden; if(showBusy) busy("시트를 불러오는 중이에요", "최신 내용으로 바꾸고 있어요.", manual === true ? 0 : 300);
-  try{ return await loadData0(manual); } finally { el.classList.remove("shot-mode");  LOADING = false; if(showBusy) busyEnd(); if(busyGate){ busyGate = false; busyEnd(); } }
+  try{ return await loadData0(manual); } finally { LOADING = false; if(showBusy) busyEnd(); if(busyGate){ busyGate = false; busyEnd(); } }
 }
 async function loadData0(manual){
   try{
