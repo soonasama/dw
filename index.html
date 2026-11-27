@@ -3290,15 +3290,23 @@ async function dailyApi(body){
 async function dailyLoad(quiet){
   DS.loading = true; renderDaily();
   try{
-    const j = await dailyApi({action:"list", date:DS.date});
+    const curD = toDate(DS.date) || today;
+    const prevD = new Date(curD.getFullYear(), curD.getMonth(), curD.getDate() - 1);
+    const prevDate = ymd(prevD, "-");
+    const [j, jp] = await Promise.all([
+      dailyApi({action:"list", date:DS.date}),
+      dailyApi({action:"list", date:prevDate}).catch(() => ({entries:[]}))
+    ]);
     if(!quiet || !Object.keys(DS.tabs).length) loadRoster();
     const keep = {}; DS.dirty.forEach(k => keep[k] = DS.ent[k]);
     DS.ent = {}; (j.entries || []).forEach(x => { const d = x.data || {}; DS.ent[dKey(x.staff, x.course)] = {worry:d.worry || [], no:d.no || [], abs:d.abs || [], notes:d.notes || [], wt:d.wt || {}, auto:d.auto || null, saved:true}; });
+    DS.prevEnt = {}; (jp.entries || []).forEach(x => { const d = x.data || {}; DS.prevEnt[dKey(x.staff, x.course)] = {worry:d.worry || [], no:d.no || [], abs:d.abs || [], notes:d.notes || [], wt:d.wt || {}, auto:d.auto || null}; });
     Object.assign(DS.ent, keep);
     if(!quiet) toast("오늘 보고를 불러왔어요");
   }catch(e){ toast("보고를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요."); }
   DS.loading = false; renderDaily();
 }
+
 async function dailySave(){
   const me = DS.me; if(!me) return;
   const cs = dailyCourses(me);
@@ -3389,12 +3397,19 @@ function dBind(){
 /* 합동 보고서 (이미지) — 연락처는 넣지 않음 */
 function dReport(){
   const d = toDate(DS.date) || today; const wd = "일월화수목금토"[d.getDay()];
-  const K = ["conf","prog","worry","abs"], tot = {conf:0, prog:0, worry:0, abs:0}, alerts = [];
+  const K = ["conf","prog","worry","abs"], tot = {conf:0, prog:0, worry:0, abs:0}, prevTot = {conf:0, prog:0, worry:0, abs:0}, alerts = [];
+  let hasPrevAny = false;
+  const diffBadge = (cur, prev, valid) => {
+    if(!valid) return "";
+    const df = cur - prev;
+    if(!df) return "";
+    const color = df > 0 ? "#dc2626" : "#2563eb";
+    return '<div style="font-size:11px;font-weight:700;color:' + color + ';line-height:1.2;margin-top:2px">(' + (df > 0 ? '+' + df : df) + ')</div>';
+  };
   const wrote = STAFF.filter(s => dailyCourses(s).some(c => hasEnt(DS.ent[dKey(s, c["관리번호"])])));
-  // 과정마다 숫자는 한 번만. 함께 맡은 과정은 두 담당자 줄에 걸쳐 칸 하나로 보여 줌
   const SC = STAFF.map(s => ({s, cs:dailyCourses(s)})).filter(x => x.cs.length);
   const whoOf = id => SC.filter(x => x.cs.some(y => y["관리번호"] === id)).map(x => x.s);
-  const done = {}, cellOf = {};
+  const done = {};
   const calc = c => {
     const id = c["관리번호"], who = whoOf(id), dd = dday(c["훈련시작일"]), es = who.map(s => DS.ent[dKey(s, id)] || blankEnt());
     const e0 = es.find(e => e.auto) || es[0], L = autoNames(c, who[0]), a0 = (DS.date === ymd(today, "-") || !e0.auto) ? L : e0.auto;
@@ -3402,14 +3417,31 @@ function dReport(){
     const U = k => [...new Set([...(a0[k] || []), ...man(k)])];
     const a = {conf:a0.conf || [], prog:a0.prog || [], worry:U("worry"), abs:U("abs")};
     K.forEach(k => tot[k] += a[k].length);
+
+    const pes = who.map(s => (DS.prevEnt || {})[dKey(s, id)]).filter(Boolean);
+    const hasPrev = pes.length > 0;
+    let pa = {conf:[], prog:[], worry:[], abs:[]};
+    if(hasPrev){
+      hasPrevAny = true;
+      const pe0 = pes.find(e => e.auto) || pes[0], pa0 = pe0.auto || {conf:[], prog:[], worry:[], abs:[]};
+      const pman = k => pes.flatMap(e => k === "worry" ? (e.worry || []).map(x => x.n) : (e[k] || []));
+      const pU = k => [...new Set([...(pa0[k] || []), ...pman(k)])];
+      pa = {conf:pa0.conf || [], prog:pa0.prog || [], worry:pU("worry"), abs:pU("abs")};
+      K.forEach(k => prevTot[k] += pa[k].length);
+    } else {
+      K.forEach(k => prevTot[k] += a[k].length);
+    }
+
+    const curVals = [a.conf.length + a.prog.length, a.conf.length, a.prog.length, a.worry.length, a.abs.length];
+    const prevVals = [pa.conf.length + pa.prog.length, pa.conf.length, pa.prog.length, pa.worry.length, pa.abs.length];
+
     const notes = who.flatMap(s => (DS.ent[dKey(s, id)] || blankEnt()).notes.map(x => ({...x, s})));
-    notes.filter(x => /팀장님 확인|문제 발생/.test(x.c)).forEach(x => alerts.push(`<li><b>${esc(x.s)} · ${esc(shortC(c))}</b> — ${x.n ? esc(x.n) + " · " : ""}${esc(x.t)}</li>`));
-    const nt = notes.length ? notes.map(x => `<div>· ${esc(x.c)}${x.n ? ` (${esc(x.n)})` : ""} — ${esc(x.t)}${who.length > 1 ? ` <span class="r-none">[${esc(x.s)}]</span>` : ""}</div>`).join("") : `<span class="r-none">변동사항 없음</span>`;
-    return (rs, shared) => `<td class="r-co-c${shared ? " r-share" : ""}"${rs > 1 ? ` rowspan="${rs}"` : ""}><b>${esc(shortC(c))}</b><i>${dd == null ? "개강일 미정" : `개강 D-${dd}`}${shared ? " · 함께 맡음" : ""}</i></td>`
-      + [`<td class="r-n r-cp"`, `<td class="r-n"`, `<td class="r-n"`, `<td class="r-n"`, `<td class="r-n"`].map((t, k) => `${t}${rs > 1 ? ` rowspan="${rs}"` : ""}>${[a.conf.length + a.prog.length, a.conf.length, a.prog.length, a.worry.length, a.abs.length][k]}</td>`).join("")
-      + `<td class="r-note"${rs > 1 ? ` rowspan="${rs}"` : ""}>${nt}</td>`;
+    notes.filter(x => /팀장님 확인|문제 발생/.test(x.c)).forEach(x => alerts.push('<li><b>' + esc(x.s) + ' · ' + esc(shortC(c)) + '</b> — ' + (x.n ? esc(x.n) + ' · ' : '') + esc(x.t) + '</li>'));
+    const nt = notes.length ? notes.map(x => '<div>· ' + esc(x.c) + (x.n ? ' (' + esc(x.n) + ')' : '') + ' — ' + esc(x.t) + (who.length > 1 ? ' <span class="r-none">[' + esc(x.s) + ']</span>' : '') + '</div>').join("") : '<span class="r-none">변동사항 없음</span>';
+    return (rs, shared) => '<td class="r-co-c' + (shared ? ' r-share' : '') + '"' + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '><b>' + esc(shortC(c)) + '</b><i>' + (dd == null ? '개강일 미정' : '개강 D-' + dd) + (shared ? ' · 함께 맡음' : '') + '</i></td>'
+      + ['<td class="r-n r-cp"', '<td class="r-n"', '<td class="r-n"', '<td class="r-n"', '<td class="r-n"'].map((t, k) => t + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '>' + curVals[k] + diffBadge(curVals[k], prevVals[k], hasPrev) + '</td>').join("")
+      + '<td class="r-note"' + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '>' + nt + '</td>';
   };
-  // 담당자마다 과정 순서: 앞 사람과 함께 맡은 과정은 맨 위, 뒤 사람과 함께 맡은 과정은 맨 아래
   const order = SC.map((x, i) => { const prev = SC[i - 1], next = SC[i + 1], has = (o, c) => o && o.cs.some(y => y["관리번호"] === c["관리번호"]);
     const top = x.cs.filter(c => has(prev, c)), bot = x.cs.filter(c => !has(prev, c) && has(next, c)), mid = x.cs.filter(c => !top.includes(c) && !bot.includes(c));
     return {s:x.s, cs:[...top, ...mid, ...bot]}; });
@@ -3420,14 +3452,20 @@ function dReport(){
     if(!done[id]){ done[id] = true; const f = calc(c);
       const idx = SC.findIndex(y => y.s === x.s), adj = who.length > 1 && who.every((w, k) => SC[idx + k] && SC[idx + k].s === w);
       cell = adj ? f(who.length, true) : f(1, who.length > 1); }
-    else { const idx = SC.findIndex(y => y.s === x.s), first = SC.findIndex(y => y.s === who[0]); if(idx - first < who.length && who.every((w, k) => SC[first + k] && SC[first + k].s === w)) cell = null; else cell = `<td class="r-co-c r-share" colspan="7"><i>↑ ${esc(shortC(c))} (함께 맡음)</i></td>`; }
-    rows += `<tr>${ci === 0 ? `<td class="r-who-c" rowspan="${x.cs.length}">${esc(x.s)}</td>` : ""}${cell || ""}</tr>`;
+    else { const idx = SC.findIndex(y => y.s === x.s), first = SC.findIndex(y => y.s === who[0]); if(idx - first < who.length && who.every((w, k) => SC[first + k] && SC[first + k].s === w)) cell = null; else cell = '<td class="r-co-c r-share" colspan="7"><i>↑ ' + esc(shortC(c)) + ' (함께 맡음)</i></td>'; }
+    rows += '<tr>' + (ci === 0 ? '<td class="r-who-c" rowspan="' + x.cs.length + '">' + esc(x.s) + '</td>' : '') + (cell || '') + '</tr>';
   }));
-  return `<div class="r-rh"><div><h2>모집 일일보고</h2><p>${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${wd})</p></div><div class="r-who">변동사항 있음 <b>${wrote.length}</b>명${wrote.length ? ` · ${wrote.join(", ")}` : ""}</div></div>
-    <table class="r-sum"><tr><th class="r-cp">확정+진행</th><th>확정자</th><th>진행자</th><th>고민자</th><th>부재자</th></tr><tr><td class="r-cp">${tot.conf + tot.prog}<small>명</small></td><td>${tot.conf}<small>명</small></td><td>${tot.prog}<small>명</small></td><td>${tot.worry}<small>명</small></td><td>${tot.abs}<small>명</small></td></tr></table>
-    ${alerts.length ? `<div class="r-alert"><h4>먼저 확인해 주세요</h4><ul>${alerts.join("")}</ul></div>` : ""}
-    <table class="r-tbl"><thead><tr><th>담당</th><th>과정</th><th class="r-cp">확정+진행</th><th>확정</th><th>진행</th><th>고민</th><th>부재</th><th>변동사항</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="r-ft">확정 = 자부담 결제완료 · 진행 = 참여 희망~결제 전 · 인원은 [대우능력개발원 모집 명단] 시트 기준</div>`;
+  return '<div class="r-rh"><div><h2>모집 일일보고</h2><p>' + d.getFullYear() + '년 ' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 (' + wd + ')</p></div><div class="r-who">변동사항 있음 <b>' + wrote.length + '</b>명' + (wrote.length ? ' · ' + wrote.join(", ") : '') + '</div></div>'
+    + '<table class="r-sum"><tr><th class="r-cp">확정+진행</th><th>확정자</th><th>진행자</th><th>고민자</th><th>부재자</th></tr><tr>'
+    + '<td class="r-cp">' + (tot.conf + tot.prog) + '<small>명</small>' + diffBadge(tot.conf + tot.prog, prevTot.conf + prevTot.prog, hasPrevAny) + '</td>'
+    + '<td>' + tot.conf + '<small>명</small>' + diffBadge(tot.conf, prevTot.conf, hasPrevAny) + '</td>'
+    + '<td>' + tot.prog + '<small>명</small>' + diffBadge(tot.prog, prevTot.prog, hasPrevAny) + '</td>'
+    + '<td>' + tot.worry + '<small>명</small>' + diffBadge(tot.worry, prevTot.worry, hasPrevAny) + '</td>'
+    + '<td>' + tot.abs + '<small>명</small>' + diffBadge(tot.abs, prevTot.abs, hasPrevAny) + '</td>'
+    + '</tr></table>'
+    + (alerts.length ? '<div class="r-alert"><h4>먼저 확인해 주세요</h4><ul>' + alerts.join("") + '</ul></div>' : '')
+    + '<table class="r-tbl"><thead><tr><th>담당</th><th>과정</th><th class="r-cp">확정+진행</th><th>확정</th><th>진행</th><th>고민</th><th>부재</th><th>변동사항</th></tr></thead><tbody>' + rows + '</tbody></table>'
+    + '<div class="r-ft">확정 = 자부담 결제완료 · 진행 = 참여 희망~결제 전 · 증감은 전날 보고 기준(<span style="color:#dc2626;font-weight:700">+증가</span> / <span style="color:#2563eb;font-weight:700">-감소</span>)</div>';
 }
 async function dShot(){
   await loadScript("vendor/modern-screenshot.js");
