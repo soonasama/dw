@@ -3528,7 +3528,10 @@ function dReport(){
 
     const notes = who.flatMap(s => (DS.ent[dKey(s, id)] || blankEnt()).notes.map(x => ({...x, s})));
     notes.filter(x => /팀장님 확인|문제 발생/.test(x.c)).forEach(x => alerts.push('<li><b>' + esc(x.s) + ' · ' + esc(shortC(c)) + '</b> — ' + (x.n ? esc(x.n) + ' · ' : '') + esc(x.t) + '</li>'));
-    const nt = notes.length ? notes.map(x => '<div>· ' + esc(x.c) + (x.n ? ' (' + esc(x.n) + ')' : '') + ' — ' + esc(x.t) + (who.length > 1 ? ' <span class="r-none">[' + esc(x.s) + ']</span>' : '') + '</div>').join("") : '<span class="r-none">변동사항 없음</span>';
+    const nt = notes.length ? notes.map(x => {
+      const catPrefix = (x.c && x.c !== '기타') ? esc(x.c) + (x.n ? ' (' + esc(x.n) + ')' : '') + ' — ' : (x.n ? '(' + esc(x.n) + ') ' : '');
+      return '<div>· ' + catPrefix + esc(x.t) + (who.length > 1 ? ' <span class="r-none">[' + esc(x.s) + ']</span>' : '') + '</div>';
+    }).join("") : '<span class="r-none">변동사항 없음</span>';
     const stDate = sdate(c["훈련시작일"]);
     const subInfo = dd == null ? '개강일 미정' : (stDate ? stDate + ' 개강 (D-' + dd + ')' : '개강 D-' + dd);
     return (rs, shared) => '<td class="r-co-c' + (shared ? ' r-share' : '') + '"' + (rs > 1 ? ' rowspan="' + rs + '"' : '') + '><b>' + esc(shortC(c)) + '</b><i>' + subInfo + (shared ? ' · 함께 맡음' : '') + '</i></td>'
