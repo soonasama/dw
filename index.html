@@ -3373,6 +3373,7 @@ function renderDaily(){
         h += `<div class="dsave"><span class="st ${dirty ? "dirty" : ""}">${dirty ? "● 저장 안 한 내용이 있어요" : DS.savedAt ? `✅ ${DS.savedAt} 저장됨` : sv ? "✅ 오늘 보고 저장됨" : "인원은 시트에서 자동 · 특이사항 있으면 적고 저장"}</span><button type="button" class="btn" id="dSave">💾 오늘 보고 저장</button></div>`; }
     }
   } else {
+    ensureShotLib().catch(() => {});
     h += `<div class="drep-bar"><button type="button" class="btn" id="dImg">🖼️ 이미지로 저장</button><button type="button" class="btn sec" id="dCopy">📋 이미지 복사 (카톡 PC에 붙여넣기)</button>${navigator.share ? `<button type="button" class="btn sec" id="dShare">📤 카톡으로 보내기</button>` : ""}</div>
       <div class="drep-wrap"><div class="drep" id="drepCard">${dReport()}</div></div>`;
   }
@@ -3451,13 +3452,52 @@ function dBind(){
     el.addEventListener("keydown", ev => { if(ev.key === "Enter"){ ev.preventDefault(); el.blur(); } });
   });
   $("#dSave") && ($("#dSave").onclick = dailySave);
-  $("#dImg") && ($("#dImg").onclick = async () => { try{ const b = await dShot(); await saveFile(`모집일일보고_${DS.date}.png`, b); }catch(e){ toast("이미지를 만들지 못했어요. 다시 눌러 주세요."); } });
-  $("#dCopy") && ($("#dCopy").onclick = async () => { try{
-      if(!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw 0;
-      await navigator.clipboard.write([new ClipboardItem({"image/png": dShot()})]); toast("복사했어요. 카톡 대화창에 Ctrl+V 하세요");
-    }catch(e){ toast("이 브라우저는 이미지 복사가 안 돼요. ‘이미지로 저장’을 써 주세요."); } });
-  $("#dShare") && ($("#dShare").onclick = async () => { try{ const b = await dShot(); const f = new File([b], `모집일일보고_${DS.date}.png`, {type:"image/png"});
-      if(navigator.canShare && !navigator.canShare({files:[f]})) throw 0; await navigator.share({files:[f], title:"모집 일일보고"}); }catch(e){ if(e?.name !== "AbortError") toast("공유가 안 돼요. ‘이미지로 저장’ 후 보내 주세요."); } });
+  $("#dImg") && ($("#dImg").onclick = async () => {
+    const btn = $("#dImg"); const orig = btn.innerHTML;
+    btn.disabled = true; btn.textContent = "⏳ 이미지 만드는 중…";
+    try{
+      const b = await dShot();
+      await saveFile(`모집일일보고_${DS.date}.png`, b);
+      toast("모집일일보고 이미지를 저장했어요");
+    }catch(e){
+      console.error("dImg error:", e);
+      toast("이미지를 만들지 못했어요. 새로고침 후 다시 눌러 주세요.");
+    } finally {
+      btn.disabled = false; btn.innerHTML = orig;
+    }
+  });
+  $("#dCopy") && ($("#dCopy").onclick = async () => {
+    const btn = $("#dCopy"); const orig = btn.innerHTML;
+    btn.disabled = true; btn.textContent = "⏳ 복사 중…";
+    try{
+      if(!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("no clipboard");
+      const b = await dShot();
+      await navigator.clipboard.write([new ClipboardItem({"image/png": b})]);
+      toast("복사했어요. 카톡 대화창에 Ctrl+V 하세요");
+    }catch(e){
+      console.error("dCopy error:", e);
+      toast("이 브라우저는 이미지 복사가 안 돼요. ‘이미지로 저장’을 써 주세요.");
+    } finally {
+      btn.disabled = false; btn.innerHTML = orig;
+    }
+  });
+  $("#dShare") && ($("#dShare").onclick = async () => {
+    const btn = $("#dShare"); const orig = btn.innerHTML;
+    btn.disabled = true; btn.textContent = "⏳ 준비 중…";
+    try{
+      const b = await dShot();
+      const f = new File([b], `모집일일보고_${DS.date}.png`, {type:"image/png"});
+      if(navigator.canShare && !navigator.canShare({files:[f]})) throw new Error("cannot share");
+      await navigator.share({files:[f], title:"모집 일일보고"});
+    }catch(e){
+      if(e?.name !== "AbortError"){
+        console.error("dShare error:", e);
+        toast("공유가 안 돼요. ‘이미지로 저장’ 후 보내 주세요.");
+      }
+    } finally {
+      btn.disabled = false; btn.innerHTML = orig;
+    }
+  });
 }
 
 /* 합동 보고서 (이미지) — 연락처는 넣지 않음 */
@@ -3564,15 +3604,33 @@ function dReport(){
     + '<div class="r-ft">확정 = 자부담 결제완료 · 진행 = 참여 희망~결제 전 · 증감은 전날 보고 기준(<span style="color:#dc2626;font-weight:700">+증가</span> / <span style="color:#2563eb;font-weight:700">-감소</span>)</div>';
 }
 
+async function ensureShotLib(){
+  if(window.modernScreenshot?.domToBlob) return;
+  const srcs = [
+    "vendor/modern-screenshot.js",
+    "https://cdn.jsdelivr.net/npm/modern-screenshot@4.6.6/dist/index.js",
+    "https://unpkg.com/modern-screenshot@4.6.6/dist/index.js"
+  ];
+  for(const s of srcs){
+    try{
+      await loadScript(s);
+      if(window.modernScreenshot?.domToBlob) return;
+    }catch(e){
+      document.querySelector(`script[src="${s}"]`)?.remove();
+    }
+  }
+  throw new Error("shot lib load failed");
+}
 async function dShot(){
-  await loadScript("vendor/modern-screenshot.js");
+  await ensureShotLib();
   const cardEl = $("#drepCard"); if(!cardEl) throw new Error("no card");
   cardEl.classList.add("shot-mode");
   try{
     try{ await document.fonts.load('700 16px "Pretendard Variable"'); await document.fonts.ready; }catch(e){}
     const opt = {scale:2, backgroundColor:"#FFFFFF", type:"image/png", style:{margin:"0", borderRadius:"0"}};
-    await modernScreenshot.domToBlob(cardEl, opt).catch(() => null);
-    return await modernScreenshot.domToBlob(cardEl, opt);
+    const blob = await modernScreenshot.domToBlob(cardEl, opt);
+    if(!blob) throw new Error("empty blob");
+    return blob;
   } finally {
     cardEl.classList.remove("shot-mode");
   }
